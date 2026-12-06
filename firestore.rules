@@ -1,0 +1,61 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isAdmin() {
+      return signedIn() && request.auth.token.email == 'ayerbalee@gmail.com';
+    }
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function countMap(data, key) {
+      return data.keys().hasAny([key]) && data[key] is map ? data[key].size() : 0;
+    }
+    function limitFor(data) {
+      return data.mode == 'guest' ? 5 : 10;
+    }
+    function mapGrewOnly(before, after) {
+      return !(before is map) || after.diff(before).removedKeys().size() == 0;
+    }
+    function ownerUpdate(uid) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return isOwner(uid)
+        && after.email == before.email
+        && after.role == before.role
+        && after.mode == before.mode
+        && after.name == before.name
+        && after.is_active == before.is_active
+        && countMap(after, 'downloads') <= limitFor(before)
+        && mapGrewOnly(before.downloads, after.downloads)
+        && (before.mode == 'user' || (after.library == before.library && after.favorites == before.favorites));
+    }
+
+    match /books/{bookId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /profiles/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid)
+        && request.resource.data.is_active == true
+        && countMap(request.resource.data, 'downloads') == 0
+        && (
+          (request.resource.data.mode == 'guest' && request.resource.data.role == 'guest')
+          || (request.resource.data.mode == 'user'
+              && request.resource.data.email == request.auth.token.email
+              && request.resource.data.role == (isAdmin() ? 'admin' : 'user'))
+        );
+      allow update: if isAdmin() || (ownerUpdate(uid) && resource.data.is_active == true);
+      allow delete: if isAdmin();
+    }
+
+    match /activity/{id} {
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow read: if isAdmin();
+    }
+  }
+}
